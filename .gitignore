@@ -35,3 +35,7 @@ build/
 
 .env
 target/
+
+
+.browser-venv/
+__pycache__/
