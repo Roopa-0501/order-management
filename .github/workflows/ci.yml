@@ -93,3 +93,4 @@ jobs:
 
       - name: Show application logs on failure
         if: failure()
+        run: cat /tmp/order-management.log
