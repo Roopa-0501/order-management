@@ -1,0 +1,95 @@
+name: Order Management CI
+
+on:
+  push:
+    branches:
+      - devops-ci-cd
+
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: order_management_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d order_management_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DB_PASSWORD: ci-only-password
+      JWT_SECRET: Y2ktb25seS1qd3Qtc2VjcmV0LWZvci10ZXN0aW5nLTAxMjM0NTY3ODkwYWJjZGVm
+      SPRING_PROFILES_ACTIVE: test
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/order_management_test
+      SPRING_DATASOURCE_USERNAME: postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build project
+        run: ./mvnw -B -DskipTests package
+
+      - name: Run unit tests
+        run: ./mvnw -B -Dtest=OrderServiceTest,AuthServiceTest test
+
+      - name: Run PostgreSQL integration test
+        run: ./mvnw -B -Dtest=OrderManagementPostgresIT test
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install -r scripts/browser/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Start Spring Boot application
+        run: |
+          nohup ./mvnw spring-boot:run \
+            > /tmp/order-management.log 2>&1 &
+          echo $! > /tmp/order-management.pid
+
+      - name: Wait for application
+        run: |
+          for i in $(seq 1 60); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              http://localhost:8080/ || true)
+
+            if [ "$STATUS" != "000" ]; then
+              echo "Application is ready."
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          cat /tmp/order-management.log
+          exit 1
+
+      - name: Run browser-to-database E2E test
+        run: python scripts/browser/test_browser_to_db.py
+
+      - name: Show application logs on failure
+        if: failure()
